@@ -1,0 +1,7 @@
+# Leeway
+
+A time-off and season planner for travel. List the trips you want in a year and Leeway finds the date windows that stack your FTO with company holidays, scores each window by the weather at the destination, and suggests three-country trips for the FTO you have left.
+
+- Open `index.html` in a browser, or host it with GitHub Pages.
+- Weather averages come from the [Open-Meteo](https://open-meteo.com/) historical weather API.
+- Recommended days per country come from travel-planning guides linked on each trip card.

@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Leeway</title>
+<meta name="claude:search" content="Leeway is a time-off and season planner for travel. You list the trips you want in a year, and it finds the date windows that stack your time off with company holidays, scores each window by the weather at the destination, and suggests where to use leftover time off. It looks like a dark Apple-style app with a year calendar heatmap, trip cards and a rules panel.">
+<script>try{if(localStorage.getItem('leeway-theme')==='light')document.documentElement.dataset.theme='light'}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top" id="top">
+  <div class="hin">
+    <div class="hrow">
+      <h1 class="title">Leeway</h1>
+      <div class="hc">
+        <span class="sync" id="sync"></span>
+        <button class="btn save" id="saveBtn" data-fid="h:save">Save</button>
+        <button class="more-btn" id="moreBtn" aria-haspopup="menu" aria-label="More actions" title="New, Open, Copy, Export"><i></i><i></i><i></i></button>
+        <button class="theme-btn" id="themeBtn" aria-label="Switch to light mode" title="Switch to light mode">
+          <svg class="sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3"/></svg>
+          <svg class="moon" viewBox="0 0 16 16" fill="currentColor"><path d="M13.6 10.4A6 6 0 0 1 5.6 2.4a6 6 0 1 0 8 8Z"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="hrow2">
+      <span class="fsw"><select class="fs pill tn" id="yearSel" aria-label="Plan year" data-fid="h:year"></select></span>
+      <div class="legend" id="legend" style="display:flex;gap:8px;flex-wrap:wrap;flex:1"></div>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="tile summary" id="summary" aria-label="Plan summary"></section>
+
+  <section class="sec">
+    <div class="sechead"><h2><span id="yrTitle">2027</span> <span class="hs">at a glance</span></h2><button class="btn" id="holBtn" data-fid="y:hol" aria-haspopup="dialog">Holidays<span class="cnt tn" id="holCnt"></span></button></div>
+    <div class="tile" id="yearTile"></div>
+  </section>
+
+  <div class="cols">
+    <section class="sec">
+      <h2>Trips <span class="hs">in your plan</span></h2>
+      <div class="trips" id="trips"></div>
+    </section>
+
+    <section class="sec side">
+      <h2>Rules <span class="hs">for the planner</span></h2>
+      <div class="tile rules" id="rules"></div>
+    </section>
+  </div>
+
+  <section class="sec">
+    <h2>Suggestions <span class="hs">for leftover FTO</span></h2>
+    <div class="sugbar" id="sugbar"></div>
+    <div class="sugs" id="sugs"></div>
+  </section>
+</main>
+
+<div id="pop" class="pop" hidden></div>
+<div id="notice" class="notice" role="status" aria-live="polite"></div>
+<input type="file" id="fileIn" accept=".json,application/json" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
