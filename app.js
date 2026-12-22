@@ -177,9 +177,9 @@ function load(){try{const x=JSON.parse(localStorage.getItem('leeway-plan')||'nul
 function persist(){try{localStorage.setItem('leeway-plan',JSON.stringify({S,dirty}))}catch(e){}}
 S=load()||DEFAULT();
 let hist=[JSON.stringify(S)],hpos=0;
-function commit(fn,quiet){fn(S);hist=hist.slice(0,hpos+1);hist.push(JSON.stringify(S));if(hist.length>100)hist.shift();hpos=hist.length-1;dirty=true;persist();schedule()}
-function undo(){if(hpos>0){hpos--;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule()}}
-function redo(){if(hpos<hist.length-1){hpos++;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule()}}
+function commit(fn,quiet){fn(S);hist=hist.slice(0,hpos+1);hist.push(JSON.stringify(S));if(hist.length>100)hist.shift();hpos=hist.length-1;dirty=true;persist();schedule();queueCloud()}
+function undo(){if(hpos>0){hpos--;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
+function redo(){if(hpos<hist.length-1){hpos++;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
 
 /* ---------- calendar model ---------- */
 let Y,DIY,LAST,HOLS,HSET,HRS,PREF,SC,START=0;
@@ -535,13 +535,69 @@ function save(){
   if(framed){navigator.clipboard.writeText(txt).then(()=>{dirty=false;persist();renderSync();notify('Plan copied. Downloads are blocked in this preview, so paste it into a .json file.')},()=>notify("Saving needs the hosted version of Leeway.",true));return}
   try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=`leeway-${S.year}.json`;document.body.appendChild(a);a.click();a.remove();dirty=false;persist();renderSync();notify(`Saved leeway-${S.year}.json`)}catch(e){notify("Couldn't save the file.",true)}
 }
-$('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const j=JSON.parse(rd.result);const d=j.plan||j;if(!d||!Array.isArray(d.trips))throw 0;S=merge(d);hist=[JSON.stringify(S)];hpos=0;dirty=false;persist();schedule();notify(`Opened ${f.name}`)}catch(err){notify("That file isn't a Leeway plan.",true)}};rd.readAsText(f);e.target.value=''});
-$('#saveBtn').addEventListener('click',save);
+$('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const j=JSON.parse(rd.result);const d=j.plan||j;if(!d||!Array.isArray(d.trips))throw 0;S=merge(d);hist=[JSON.stringify(S)];hpos=0;dirty=true;persist();schedule();queueCloud();notify(`Opened ${f.name}`)}catch(err){notify("That file isn't a Leeway plan.",true)}};rd.readAsText(f);e.target.value=''});
+$('#saveBtn').addEventListener('click',()=>user?cloudSave(true):save());
+
+/* ---------- cloud sync: Google sign-in + Firestore (the plan lives at users/{uid}/leeway/plan) ---------- */
+const FB_CFG={apiKey:"AIzaSyCJOuEqj58C2n2D9-jM7yj9Ny8PFdDhTWw",authDomain:"leeway-74e90.firebaseapp.com",projectId:"leeway-74e90",storageBucket:"leeway-74e90.firebasestorage.app",messagingSenderId:"46363348274",appId:"1:46363348274:web:ac370ecadcdf1fc36ddb2b"};
+const FBV='10.12.2',FBU=n=>`https://www.gstatic.com/firebasejs/${FBV}/firebase-${n}.js`;
+let fb=null,user=null,cloud='',cloudTimer=null,lastCloud='',unsub=null,firstSnap=true;
+async function fbInit(){
+  try{
+    const [A,Au,F]=await Promise.all([import(FBU('app')),import(FBU('auth')),import(FBU('firestore'))]);
+    const app=A.initializeApp(FB_CFG);fb={Au,F,auth:Au.getAuth(app),db:F.getFirestore(app)};
+    Au.onAuthStateChanged(fb.auth,u=>{user=u;onUser()});
+  }catch(e){fb=null;renderAccount()}
+}
+const planRef=()=>fb.F.doc(fb.db,'users',user.uid,'leeway','plan');
+function onUser(){
+  if(unsub){unsub();unsub=null}
+  if(!user){cloud='';renderAccount();renderSync();return}
+  cloud='saving';firstSnap=true;renderAccount();renderSync();
+  unsub=fb.F.onSnapshot(planRef(),snap=>{
+    if(snap.metadata.hasPendingWrites)return;
+    const data=snap.exists()?snap.data().data:null;
+    if(firstSnap){firstSnap=false;
+      if(data){if(data!==JSON.stringify(S)){S=merge(JSON.parse(data));hist=[JSON.stringify(S)];hpos=0;persist();schedule();notify('Loaded your plan from your account')}lastCloud=data;dirty=false;cloud='saved';persist();renderSync()}
+      else cloudSave();
+      return}
+    /* a change saved from another device */
+    if(data&&data!==lastCloud&&data!==JSON.stringify(S)){S=merge(JSON.parse(data));hist.push(JSON.stringify(S));hpos=hist.length-1;lastCloud=data;dirty=false;persist();schedule();notify('Updated from another device')}
+  },()=>{cloud='offline';renderSync()});
+}
+function queueCloud(){if(!user)return;cloud='saving';renderSync();clearTimeout(cloudTimer);cloudTimer=setTimeout(cloudSave,1200)}
+function cloudSave(loud){
+  if(!user||!fb)return;clearTimeout(cloudTimer);const json=JSON.stringify(S);
+  if(json===lastCloud){cloud='saved';dirty=false;persist();renderSync();if(loud)notify('Saved to your account');return}
+  cloud='saving';renderSync();
+  fb.F.setDoc(planRef(),{data:json,app:'leeway',updatedAt:fb.F.serverTimestamp()}).then(()=>{lastCloud=json;cloud='saved';dirty=false;persist();renderSync();if(loud)notify('Saved to your account')},err=>{cloud='offline';renderSync();notify(err&&err.code==='permission-denied'?"Your account can't save yet. Check the Firestore rules.":"Couldn't reach your account. Changes stay in this browser.",true)});
+}
+async function signIn(){
+  if(!fb){notify("Sign-in needs the hosted version of Leeway.",true);return}
+  const p=new fb.Au.GoogleAuthProvider();
+  try{await fb.Au.signInWithPopup(fb.auth,p)}catch(e){if(e&&/popup/.test(e.code||''))fb.Au.signInWithRedirect(fb.auth,p);else if(e&&e.code!=='auth/cancelled-popup-request')notify("Couldn't sign in.",true)}
+}
+function renderAccount(){
+  const el=$('#acct');if(!el)return;
+  if(!fb){el.innerHTML='';return}
+  if(!user){el.innerHTML=`<button class="btn" id="signInBtn">Sign in</button>`;$('#signInBtn').onclick=signIn;return}
+  const ini=esc((user.displayName||user.email||'?').trim()[0].toUpperCase());
+  el.innerHTML=`<button class="av" id="avBtn" aria-haspopup="menu" aria-label="Account: ${esc(user.displayName||user.email||'')}" title="${esc(user.email||'')}">${user.photoURL?`<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">`:ini}</button>`;
+  const b=$('#avBtn');b.onclick=()=>{if(toggleOr(b))return;openPop(b,'cmenu',p=>{p.innerHTML=`<div class="acc-h"><span class="av big">${user.photoURL?`<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer">`:ini}</span><span><b>${esc(user.displayName||'Signed in')}</b><small>${esc(user.email||'')}</small></span></div><div class="cm-sep"></div><button class="cm-act" role="menuitem" data-m="signout"><span>Sign out</span></button>`});
+    pop.onclick=e=>{if(e.target.closest('[data-m="signout"]')){closePop(true);fb.Au.signOut(fb.auth).then(()=>notify('Signed out. Your plan stays saved in your account.'))}};
+    pop.onkeydown=e=>{if(e.key==='Tab'){e.preventDefault();closePop(true)}}};
+}
 
 /* ---------- notice / sync / theme ---------- */
 let nt;function notify(msg,bad){const n=$('#notice');n.textContent=msg;n.classList.toggle('bad',!!bad);n.classList.add('show');clearTimeout(nt);nt=setTimeout(()=>n.classList.remove('show'),bad?6000:3000)}
 function renderSync(){
   const el=$('#sync');
+  if(user){
+    const C='<path d="M5 14.5h8.2a3.3 3.3 0 0 0 .4-6.6A4.6 4.6 0 0 0 4.8 9a2.8 2.8 0 0 0 .2 5.5Z"/>';
+    const st={saved:[`${C}<path d="m7 11 1.6 1.6 3-3.1"/>`,'Saved','Plan saved to your account'],saving:[`${C}<path class="bob" d="M9 13V9.3m-1.6 1.5L9 9.2l1.6 1.6"/>`,'Saving…','Saving your plan to your account'],offline:[`${C}<path d="M3 3l12 12"/>`,'Offline',"Can't reach your account; changes are kept in this browser"]}[cloud||'saving'];
+    el.innerHTML=`<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${st[0]}</svg><span>${st[1]}</span>`;
+    el.classList.toggle('off',cloud==='offline');el.title=st[2];el.setAttribute('aria-label',st[2]);return}
+  el.classList.remove('off');
   el.innerHTML=dirty?`<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h6.5L14 6v9.5H4z"/><path d="M10.5 2.5V6H14"/><circle cx="9" cy="11" r="1.8" fill="var(--save)" stroke="none"/></svg><span>Unsaved</span>`:`<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2.5h6.5L14 6v9.5H4z"/><path d="M10.5 2.5V6H14"/><path d="m6.6 11 1.7 1.7 3.3-3.4"/></svg><span>Saved</span>`;
   const t=dirty?'Changes are kept in this browser but not saved to a file yet':'Plan saved to a file';el.title=t;el.setAttribute('aria-label',t);
 }
@@ -789,6 +845,6 @@ addEventListener('beforeunload',persist);
 
 const hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)hot.snapshot(()=>({S,dirty}));
-const start=d=>{if(d&&d.S){S=merge(d.S);dirty=!!d.dirty;hist=[JSON.stringify(S)];hpos=0}render();fetchClimate()};
+const start=d=>{if(d&&d.S){S=merge(d.S);dirty=!!d.dirty;hist=[JSON.stringify(S)];hpos=0}render();fetchClimate();fbInit()};
 if(hot&&hot.ready)hot.ready(start);else start(null);
 }
