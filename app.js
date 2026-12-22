@@ -181,7 +181,9 @@ function load(){try{const x=JSON.parse(localStorage.getItem('leeway-plan')||'nul
 function persist(){try{localStorage.setItem('leeway-plan',JSON.stringify({S,dirty}))}catch(e){}}
 S=load()||DEFAULT();
 let hist=[JSON.stringify(S)],hpos=0;
-function commit(fn,quiet){fn(S);hist=hist.slice(0,hpos+1);hist.push(JSON.stringify(S));if(hist.length>100)hist.shift();hpos=hist.length-1;dirty=true;persist();schedule();queueCloud()}
+/* a country belongs to one trip only: if a change puts it in two, the trip that had it first keeps it */
+function dedupe(s){const seen=new Set(),gone=[];for(const t of s.trips){const own=new Set();t.regions=t.regions.filter(x=>{const n=RBY[x.id].name;if(seen.has(n)){if(!gone.includes(n))gone.push(n);return false}own.add(n);return true});own.forEach(n=>seen.add(n));if(t.nameAuto)t.name=tripName(t)}return gone}
+function commit(fn,quiet){fn(S);const dup=dedupe(S);if(dup.length)setTimeout(()=>notify(`${dup.join(', ')} ${dup.length>1?'were':'was'} already in another trip, so ${dup.length>1?'they stay':'it stays'} there`),0);hist=hist.slice(0,hpos+1);hist.push(JSON.stringify(S));if(hist.length>100)hist.shift();hpos=hist.length-1;dirty=true;persist();schedule();queueCloud()}
 function undo(){if(hpos>0){hpos--;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
 function redo(){if(hpos<hist.length-1){hpos++;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
 
@@ -539,7 +541,7 @@ function save(){
   if(framed){navigator.clipboard.writeText(txt).then(()=>{dirty=false;persist();renderSync();notify('Plan copied. Downloads are blocked in this preview, so paste it into a .json file.')},()=>notify("Saving needs the hosted version of Leeway.",true));return}
   try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=`leeway-${S.year}.json`;document.body.appendChild(a);a.click();a.remove();dirty=false;persist();renderSync();notify(`Saved leeway-${S.year}.json`)}catch(e){notify("Couldn't save the file.",true)}
 }
-$('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const j=JSON.parse(rd.result);const d=j.plan||j;if(!d||!Array.isArray(d.trips))throw 0;S=merge(d);hist=[JSON.stringify(S)];hpos=0;dirty=true;persist();schedule();queueCloud();notify(`Opened ${f.name}`)}catch(err){notify("That file isn't a Leeway plan.",true)}};rd.readAsText(f);e.target.value=''});
+$('#fileIn').addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const j=JSON.parse(rd.result);const d=j.plan||j;if(!d||!Array.isArray(d.trips))throw 0;S=merge(d);dedupe(S);hist=[JSON.stringify(S)];hpos=0;dirty=true;persist();schedule();queueCloud();notify(`Opened ${f.name}`)}catch(err){notify("That file isn't a Leeway plan.",true)}};rd.readAsText(f);e.target.value=''});
 $('#saveBtn').addEventListener('click',()=>user?cloudSave(true):save());
 
 /* ---------- cloud sync: Google sign-in + Firestore (the plan lives at users/{uid}/leeway/plan) ---------- */
@@ -562,7 +564,7 @@ function onUser(){
     if(snap.metadata.hasPendingWrites)return;
     const data=snap.exists()?snap.data().data:null;
     if(firstSnap){firstSnap=false;
-      if(data){if(data!==JSON.stringify(S)){S=merge(JSON.parse(data));hist=[JSON.stringify(S)];hpos=0;persist();schedule();notify('Loaded your plan from your account')}lastCloud=data;dirty=false;cloud='saved';persist();renderSync()}
+      if(data){if(data!==JSON.stringify(S)){S=merge(JSON.parse(data));dedupe(S);hist=[JSON.stringify(S)];hpos=0;persist();schedule();notify('Loaded your plan from your account')}lastCloud=data;dirty=false;cloud='saved';persist();renderSync()}
       else cloudSave();
       return}
     /* a change saved from another device */
@@ -691,7 +693,9 @@ function renderYear(P){
   yg.addEventListener('pointerover',e=>{const c=e.target.closest('[data-row]');if(c&&+c.dataset.row!==yAct){yAct=+c.dataset.row;paintWeekdays()}});
 }
 function renderTrips(P){
-  const html=S.trips.map(t=>{
+  /* earliest trip first, latest last; trips that can't be placed go at the end */
+  const st=t=>{const c=P.res.get(t.id);return c?c.s:1e9};
+  const html=[...S.trips].sort((a,b)=>st(a)-st(b)).map(t=>{
     const tier=t.regions.length?tripTier(t):null,c=P.res.get(t.id),[mn,mx]=t.regions.length?lens(t):[t.min||4,t.max||7];
     const chips=countriesOf(t).map(n=>{const ks=t.regions.map((x,k)=>k).filter(k=>RBY[t.regions[k].id].name===n),st=ks.map(k=>t.regions[k]);
       const ess=st.reduce((a,x)=>a+x.ess,0),ide=st.reduce((a,x)=>a+x.ideal,0),got=c?ks.reduce((a,k)=>a+c.per[k],0):null;
@@ -785,12 +789,12 @@ document.addEventListener('click',e=>{
       if(act==='dec'&&st.reduce((a,y)=>a+y.ideal,0)<=1)return;
       x.ideal=Math.max(1,Math.min(60,x.ideal+(act==='inc'?1:-1)));if(x.ess>x.ideal)x.ess=x.ideal;if(act==='inc'&&x.ess<DAYS[x.id][0])x.ess=Math.min(x.ideal,DAYS[x.id][0])})}
   else if(act==='rmreg'){const n=b.dataset.n;commit(s=>{const tt=s.trips[i];tt.regions=tt.regions.filter(x=>RBY[x.id].name!==n);if(tt.nameAuto)tt.name=tripName(tt)})}
-  else if(act==='addreg'&&t)openList(b,countryItems(countriesOf(t),t.cont),null,v=>commit(s=>{const tt=s.trips[i];COUNTRIES.find(C=>C.name===v).regs.forEach(r=>tt.regions.push(stopFor(r.id)));if(tt.nameAuto||/^New trip/.test(tt.name)){tt.nameAuto=true;tt.name=tripName(tt)}}));
+  else if(act==='addreg'&&t)openList(b,countryItems(S.trips.flatMap(x=>countriesOf(x)),t.cont),null,v=>commit(s=>{const tt=s.trips[i];COUNTRIES.find(C=>C.name===v).regs.forEach(r=>tt.regions.push(stopFor(r.id)));if(tt.nameAuto||/^New trip/.test(tt.name)){tt.nameAuto=true;tt.name=tripName(tt)}}));
   else if(act==='ls'||act==='le'){const lk=t.lock,s0=fromIso(lk.s),e0=fromIso(lk.e);
     openCal(b,{value:act==='ls'?s0:e0,min:act==='ls'?0:s0,max:act==='ls'?Math.min(e0,DIY-1):LAST,rs:s0,re:e0,hint:act==='ls'?'Pick the day you leave.':'Pick the day you get home.',onPick:v=>commit(s=>{s.trips[i].lock[act==='ls'?'s':'e']=iso(v)})})}
   else if(act==='addtrip'){commit(s=>{const usedC=new Set(s.trips.map(x=>x.color));s.trips.push({id:uid(),name:'New trip',nameAuto:true,color:PAL.find(c=>!usedC.has(c))||PAL[0],regions:[],min:0,max:0,lock:null})});setTimeout(()=>{const last=$$('.trip').pop();const cs=last&&last.querySelector('select[data-act="cont"]');if(cs){cs.focus();openSelect(cs)}},30)}
   else if(act==='climRefresh')fetchClimate(true);
-  else if(act==='combo'&&t){const cc=comboCache[t.id];if(!cc||cc.cont!==t.cont){comboCache[t.id]={cont:t.cont,list:combosFor(t.id,t.cont),idx:-1}}const c2=comboCache[t.id];const cur=countriesOf(t).slice().sort().join('|');let n=c2.list.findIndex(x=>x.names.slice().sort().join('|')===cur);if(!applyCombo(i,n+1))notify(`No other mixes left in ${t.cont}`,true);else notify(`${c2.idx+1} of ${c2.list.length} mixes for ${t.cont}`)}
+  else if(act==='combo'&&t){const others=S.trips.filter(x=>x.id!==t.id).flatMap(x=>countriesOf(x)).sort().join('|');const cc=comboCache[t.id];if(!cc||cc.cont!==t.cont||cc.others!==others){comboCache[t.id]={cont:t.cont,others,list:combosFor(t.id,t.cont),idx:-1}}const c2=comboCache[t.id];const cur=countriesOf(t).slice().sort().join('|');let n=c2.list.findIndex(x=>x.names.slice().sort().join('|')===cur);if(!applyCombo(i,n+1))notify(`No other mixes left in ${t.cont}`,true);else notify(`${c2.idx+1} of ${c2.list.length} mixes for ${t.cont}`)}
   else if(act==='shiftv')commit(s=>{s.shift=b.dataset.v});
   else if(act==='visrm'){const v=b.dataset.v;commit(s=>{s.visited=s.visited.filter(x=>x!==v)})}
   else if(act==='visadd')openList(b,regionItems(S.visited),null,v=>commit(s=>{s.visited.push(v)}));
@@ -849,6 +853,6 @@ addEventListener('beforeunload',persist);
 
 const hot=window.claude&&window.claude.hot;
 if(hot&&hot.snapshot)hot.snapshot(()=>({S,dirty}));
-const start=d=>{if(d&&d.S){S=merge(d.S);dirty=!!d.dirty;hist=[JSON.stringify(S)];hpos=0}render();fetchClimate();fbInit()};
+const start=d=>{if(d&&d.S){S=merge(d.S);dirty=!!d.dirty;hist=[JSON.stringify(S)];hpos=0}if(dedupe(S).length){hist=[JSON.stringify(S)];hpos=0;persist()}render();fetchClimate();fbInit()};
 if(hot&&hot.ready)hot.ready(start);else start(null);
 }
