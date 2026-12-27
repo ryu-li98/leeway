@@ -19,7 +19,6 @@
       <div class="hc">
         <span class="sync" id="sync"></span>
         <span class="acct" id="acct"></span>
-        <button class="btn save" id="saveBtn" data-fid="h:save">Save</button>
         <button class="more-btn" id="moreBtn" aria-haspopup="menu" aria-label="More actions" title="New, Open, Copy, Export"><i></i><i></i><i></i></button>
         <button class="theme-btn" id="themeBtn" aria-label="Switch to light mode" title="Switch to light mode">
           <svg class="sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3 3l1.1 1.1M11.9 11.9 13 13M3 13l1.1-1.1M11.9 4.1 13 3"/></svg>
@@ -55,8 +54,7 @@
   </div>
 
   <section class="sec">
-    <div class="sechead"><h2>Suggestions <span class="hs">for leftover FTO</span></h2><button class="btn" id="sugRefresh" data-fid="s:refresh" title="Show the next five suggestions">Refresh suggestions<span class="cnt tn" id="sugPg"></span></button></div>
-    <div class="sugbar" id="sugbar"></div>
+    <div class="sechead"><h2>Suggestions <span class="hs">for leftover PTO/FTO</span></h2><div class="sugctl"><span id="sugFill"></span><span class="fsw"><select class="fs" id="sugCont" data-fid="s:cont" aria-label="Continent for suggestions"></select></span><button class="btn" id="sugRefresh" data-fid="s:refresh" title="Show five new combinations">Refresh suggestions</button></div></div>
     <div class="sugs" id="sugs"></div>
   </section>
 </main>

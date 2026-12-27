@@ -241,8 +241,8 @@ h2 .hs{color:var(--faint)}
 .vis .chip{background:var(--field);padding:4px 6px 4px 12px}
 .vis .chip button{width:20px;height:20px;border:0;background:transparent;border-radius:50%;color:var(--faint);line-height:1}
 .vis .chip button:hover{color:var(--warn)}
-.sugbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:14px;color:var(--muted)}
-.sugbar b{color:var(--fg);font-variant-numeric:tabular-nums}
+.sugctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.sugctl .fsw .fs{background:var(--field);border-radius:980px;padding:7px 30px 7px 15px}
 .sugs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--gap)}
 @media (max-width:1300px){.sugs{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(250px,1fr);overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;padding-bottom:4px}.sugs>*{scroll-snap-align:start}}
 .sug{background:var(--panel);border-radius:var(--r-tile);padding:var(--pad);display:grid;gap:12px;align-content:start}
