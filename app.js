@@ -182,7 +182,7 @@ function persist(){try{localStorage.setItem('leeway-plan',JSON.stringify({S,dirt
 S=load()||DEFAULT();
 let hist=[JSON.stringify(S)],hpos=0;
 /* a country belongs to one trip only: if a change puts it in two, the trip that had it first keeps it */
-function dedupe(s){const seen=new Set(),gone=[];for(const t of s.trips){const own=new Set();t.regions=t.regions.filter(x=>{const n=RBY[x.id].name;if(seen.has(n)){if(!gone.includes(n))gone.push(n);return false}own.add(n);return true});own.forEach(n=>seen.add(n));if(t.nameAuto)t.name=tripName(t)}return gone}
+function dedupe(s){const seen=new Set(),gone=[];s.trips.filter(t=>t.lock).forEach(t=>countriesOf(t).forEach(n=>seen.add(n)));for(const t of s.trips){if(t.lock)continue;const own=new Set();t.regions=t.regions.filter(x=>{const n=RBY[x.id].name;if(seen.has(n)){if(!gone.includes(n))gone.push(n);return false}own.add(n);return true});own.forEach(n=>seen.add(n));if(t.nameAuto)t.name=tripName(t)}return gone}
 function commit(fn,quiet){fn(S);const dup=dedupe(S);if(dup.length)setTimeout(()=>notify(`${dup.join(', ')} ${dup.length>1?'were':'was'} already in another trip, so ${dup.length>1?'they stay':'it stays'} there`),0);hist=hist.slice(0,hpos+1);hist.push(JSON.stringify(S));if(hist.length>100)hist.shift();hpos=hist.length-1;dirty=true;persist();schedule();queueCloud()}
 function undo(){if(hpos>0){hpos--;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
 function redo(){if(hpos<hist.length-1){hpos++;S=merge(JSON.parse(hist[hpos]));dirty=true;persist();schedule();queueCloud()}}
@@ -292,9 +292,9 @@ function alloc(regs,G){
   let over=G-Math.max(E,I);if(over>0){let acc=0;regs.forEach((x,k)=>{const v=k===regs.length-1?over-acc:Math.round(over*x.ideal/I);out[k]+=v;acc+=v})}
   return out;
 }
-function evalWin(t,s,L,detail){
+function evalWin(t,s,L,detail,perO){
   const regs=t.regions,tier=TIER[tripTier(t)],tv=Math.min(tier.travel,L);
-  const per=alloc(regs,Math.max(0,L-tv)),I=regs.reduce((a,x)=>a+x.ideal,0);
+  const per=perO&&perO.length===regs.length?perO.slice():alloc(regs,Math.max(0,L-tv)),I=regs.reduce((a,x)=>a+x.ideal,0);
   const freeFri=S.freeFri&&wd(s)===5&&HRS[s]>0;
   let val=0,sea=0,n=0,ri=0,used=0,g=0;const days=detail?[]:null;const arrs=regs.map(x=>regScores(x.id));
   for(let k=0;k<L;k++){
@@ -316,8 +316,15 @@ function evalWin(t,s,L,detail){
   val-=LAMBDA*cost/8;
   return {s,e:s+L-1,L,cost,val,season:n?sea/n:0,freeFri,days,per};
 }
+/* a locked trip is frozen: same dates, same days per stop and the FTO hours it had when it was locked */
+function lockedWin(t,detail){
+  const lk=t.lock,s=fromIso(lk.s),e=fromIso(lk.e);if(!(s>=0&&e>=s&&e<=LAST))return null;
+  const c=evalWin(t,s,e-s+1,detail,lk.per);
+  if(lk.cost!=null){c.cost=lk.cost;c.freeFri=!!lk.freeFri}else{lk.per=c.per;lk.cost=c.cost;lk.freeFri=c.freeFri}
+  c.locked=true;return c;
+}
 function cands(t){
-  if(t.lock){const s=fromIso(t.lock.s),e=fromIso(t.lock.e);return (s>=0&&e>=s&&e<=LAST)?[evalWin(t,s,e-s+1)]:[]}
+  if(t.lock){const c=lockedWin(t);return c?[c]:[]}
   const [mn,mx]=lens(t),B=[],C=[],M=[];
   for(let s=START;s<DIY;s++){let best=null,cheap=null,mid=null;const half=Math.round((mn+mx)/2);
     for(let L=mn;L<=mx;L++){if(s+L-1>LAST)break;const c=evalWin(t,s,L);if(!best||c.val>best.val)best=c;if(L===mn)cheap=c;if(L===half)mid=c}
@@ -330,22 +337,22 @@ function cands(t){
 const clear=(c,sel)=>{const g=S.gap||0;for(const o of sel){if(!o)continue;if(!(c.s>o.c.e+g||c.e<o.c.s-g))return false}return true};
 function plan(){
   const trips=S.trips.filter(t=>t.regions.length);
-  const order=trips;
+  const order=[...trips.filter(t=>t.lock),...trips.filter(t=>!t.lock)];
   const score=x=>x.v-MU*Math.max(0,x.h+S.spent-S.target)/8;
   let beam=[{sel:[],last:-1e9,h:0,v:0}];
   for(const t of order){
     const cs=cands(t),nx=[];
     for(const st of beam){
       for(const c of cs){
-        if(!clear(c,st.sel))continue;
+        if(!t.lock&&!clear(c,st.sel))continue;
         nx.push({sel:[...st.sel,{t,c}],last:Math.max(st.last,c.e),h:st.h+c.cost,v:st.v+c.val});
       }
-      nx.push({sel:[...st.sel,null],last:st.last,h:st.h,v:st.v-60});
+      if(!t.lock||!cs.length)nx.push({sel:[...st.sel,null],last:st.last,h:st.h,v:st.v-60});
     }
     nx.sort((a,b)=>score(b)-score(a));beam=nx.slice(0,600);
   }
   const best=beam[0],res=new Map();
-  best.sel.forEach(x=>{if(x)res.set(x.t.id,evalWin(x.t,x.c.s,x.c.L,true))});
+  best.sel.forEach(x=>{if(x)res.set(x.t.id,x.t.lock?lockedWin(x.t,true):evalWin(x.t,x.c.s,x.c.L,true))});
   let days=0;res.forEach(c=>days+=c.L);
   return {res,hours:best.h,days,sel:best.sel.filter(Boolean)};
 }
@@ -377,10 +384,12 @@ function suggest(P){
     if(best){const r=RBY[t.regions.reduce((a,x)=>RBY[x.id].toll>RBY[a.id].toll?x:a).id];out.push({g,names:g.map(C=>C.name),t,r,toll,c:evalWin(t,best.s,best.L,true),fits:best.cost<=left,rank:best.season*.55+toll/MAXTOLL*45-(best.cost<=left?0:25)+g.length*3})}
   }
   out.sort((a,b)=>b.rank-a.rank);
-  /* variety: a country appears in at most one suggestion, and at most two suggestions per region */
-  const pick=[],usedN=new Set(),perC={};
-  for(const x of out){if(x.names.some(n=>usedN.has(n))||(perC[x.r.cont]||0)>=2)continue;x.names.forEach(n=>usedN.add(n));perC[x.r.cont]=(perC[x.r.cont]||0)+1;pick.push(x);if(pick.length>=6)break}
-  return {list:pick,left};
+  /* pages of 5: on each page a country appears once and a region at most twice; Refresh moves to the next page */
+  const pages=[],rest=[...out];
+  while(rest.length&&pages.length<12){const pick=[],usedN=new Set(),perC={};
+    for(let k=0;k<rest.length&&pick.length<5;k++){const x=rest[k];if(x.names.some(n=>usedN.has(n))||(perC[x.r.cont]||0)>=2)continue;x.names.forEach(n=>usedN.add(n));perC[x.r.cont]=(perC[x.r.cont]||0)+1;pick.push(x);rest.splice(k,1);k--}
+    if(!pick.length)break;pages.push(pick)}
+  return {list:pages[0]||[],pages,left};
 }
 
 /* ---------- continent filter: best mix of countries for one trip ---------- */
@@ -407,6 +416,7 @@ function combosFor(tripId,cont){
 const comboCache={};
 /* make a trip match "Countries per trip": drop the last-added countries, or add the nearest free ones (same continent when a filter is set) */
 function fitTrip(t,n,s){
+  if(t.lock)return;
   let names=countriesOf(t);if(!names.length)return;
   if(names.length>n){const keep=names.slice(0,n);t.dropped=[...names.slice(n),...(t.dropped||[])].filter((v,i,a)=>a.indexOf(v)===i);t.regions=t.regions.filter(x=>keep.includes(RBY[x.id].name))}
   else if(names.length<n){
@@ -692,6 +702,14 @@ function renderYear(P){
   const yg=$('#yearTile .yg');
   yg.addEventListener('pointerover',e=>{const c=e.target.closest('[data-row]');if(c&&+c.dataset.row!==yAct){yAct=+c.dataset.row;paintWeekdays()}});
 }
+const LOCKI='<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="3" y="7" width="10" height="7.5" rx="2" fill="currentColor"/><path d="M5.2 7V5.2a2.8 2.8 0 0 1 5.6 0V7" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+/* a country's best months: those within 8 points of its top month, shown as ranges (Nov–Mar wraps the new year) */
+function bestMonths(arr){const top=Math.max(...arr),set=new Set(arr.map((v,m)=>v>=top-8?m:-1).filter(m=>m>=0));
+  if(set.size===12)return {set,label:'all year'};
+  const start=[...set].filter(m=>!set.has((m+11)%12)),out=[];
+  for(const a of start){let b=a;while(set.has((b+1)%12))b=(b+1)%12;out.push(a===b?MON[a]:MON[a]+'–'+MON[b])}
+  return {set,label:out.join(', ')};
+}
 function renderTrips(P){
   /* earliest trip first, latest last; trips that can't be placed go at the end */
   const st=t=>{const c=P.res.get(t.id);return c?c.s:1e9};
@@ -701,7 +719,7 @@ function renderTrips(P){
       const ess=st.reduce((a,x)=>a+x.ess,0),ide=st.reduce((a,x)=>a+x.ideal,0),got=c?ks.reduce((a,k)=>a+c.per[k],0):null;
       let sc=null;if(c){let su=0,nn=0;for(const d of c.days)if(!d.travel&&RBY[d.r].name===n){su+=d.sc;nn++}sc=nn?Math.round(su/nn):null}
       const est=st.some(x=>!DAYS[x.id][3]),cov=st.map(x=>DAYS[x.id][2]).join(' · ');
-      return `<span class="rchip" style="--pc:${sc!=null?scol(sc):'var(--faint)'}" title="${esc(cov)} · ${ess===ide?ide:ess+'–'+ide} days needed${est?' (estimate)':''}${sc!=null?' · season '+sc:''}"><i class="dot"></i>${esc(n)}<span class="stp"><button data-act="dec" data-n="${esc(n)}" data-fid="${t.id}:dec:${esc(n)}" aria-label="Fewer days in ${esc(n)}">−</button><b title="${got!=null?got+' days planned, '+(ess===ide?ide:ess+'–'+ide)+' needed':''}">${got!=null&&got<ide?got+'/':''}${got!=null&&got>ide?got:ide}d</b><button data-act="inc" data-n="${esc(n)}" data-fid="${t.id}:inc:${esc(n)}" aria-label="More days in ${esc(n)}">+</button></span><button class="cx" data-act="rmreg" data-n="${esc(n)}" data-fid="${t.id}:rm:${esc(n)}" aria-label="Remove ${esc(n)}">×</button></span>`}).join('');
+      return `<span class="rchip" style="--pc:${sc!=null?scol(sc):'var(--faint)'}" title="${esc(cov)} · ${ess===ide?ide:ess+'–'+ide} days needed${est?' (estimate)':''}${sc!=null?' · season '+sc:''}"><i class="dot"></i>${esc(n)}<span class="stp"><button data-act="dec" data-n="${esc(n)}" data-fid="${t.id}:dec:${esc(n)}"${t.lock?' disabled':''} aria-label="Fewer days in ${esc(n)}">−</button><b title="${got!=null?got+' days planned, '+(ess===ide?ide:ess+'–'+ide)+' needed':''}">${got!=null&&got<ide?got+'/':''}${got!=null&&got>ide?got:ide}d</b><button data-act="inc" data-n="${esc(n)}" data-fid="${t.id}:inc:${esc(n)}"${t.lock?' disabled':''} aria-label="More days in ${esc(n)}">+</button></span><button class="cx" data-act="rmreg" data-n="${esc(n)}" data-fid="${t.id}:rm:${esc(n)}"${t.lock?' disabled':''} aria-label="Remove ${esc(n)}">×</button></span>`}).join('');
     const [am,ax]=t.regions.length?autoLens(t):[0,0];
     const lenOpts=(v,auto)=>`<option value="0"${!v?' selected':''}>Auto${auto?' ('+auto+')':''}</option>`+Array.from({length:44},(_,k)=>k+2).map(n=>`<option value="${n}"${n===v?' selected':''}>${n}</option>`).join('');
     let win='';
@@ -718,19 +736,21 @@ function renderTrips(P){
         <div class="wm"><span class="m"><b>${c.L}</b> days</span><span class="m"><b>${Math.round(c.cost)}</b> h FTO</span><span class="m"><b>${Math.round(c.season)}</b> season</span>${c.freeFri?`<span class="m">Leaves Fri after 2 pm</span>`:''}</div>
         ${hols?`<div class="hbs">${hols}</div>`:''}
         <div class="segw"><div class="segs">${segH}</div>${marks}</div>
-        <div class="mstrip" aria-label="Season score by month">${mon.map((v,m)=>`<div class="${ms.has(m)?'on':''}" style="--s:${scol(v)};--ink:#000" title="${MONL[m]}: ${Math.round(v)}">${MON[m][0]}</div>`).join('')}</div></div>`;
+        <div class="mstrip" aria-label="Season score by month">${mon.map((v,m)=>`<div class="${ms.has(m)?'on':''}" style="--s:${scol(v)};--ink:#000" title="${MONL[m]}: ${Math.round(v)}">${MON[m][0]}</div>`).join('')}</div>
+        <div class="bests" aria-label="Best months for each country">${countriesOf(t).map(n=>{const st=t.regions.filter(x=>RBY[x.id].name===n),w=st.reduce((a,x)=>a+x.ideal,0)||1,arr=Array.from({length:12},(_,m)=>st.reduce((a,x)=>a+mScore(RBY[x.id],m)*x.ideal/w,0));const b=bestMonths(arr);
+          return `<div class="brow"><div class="bn"><b>${esc(n)}</b><span>Best ${esc(b.label)}</span></div><div class="mstrip mini">${arr.map((v,m)=>`<div class="${ms.has(m)?'on':''}${b.set.has(m)?' best':''}" style="--s:${scol(v)};--ink:#000" title="${esc(n)} in ${MONL[m]}: ${Math.round(v)}${b.set.has(m)?' · best':''}">${MON[m][0]}</div>`).join('')}</div></div>`}).join('')}</div></div>`;
     }
     const lk=t.lock;
-    return `<article class="trip" id="trip-${t.id}" data-tid="${t.id}">
+    const D=lk?' disabled':'';
+    return `<article class="trip${lk?' locked':''}" id="trip-${t.id}" data-tid="${t.id}" style="--tc:${t.color};--lkink:${ink(t.color)}">
       <div class="th"><button class="sw big" style="--c:${t.color}" data-act="color" data-fid="${t.id}:color" aria-label="Trip color"></button>
         <input class="ie" value="${esc(shownName(t))}" data-act="name" data-fid="${t.id}:name" aria-label="Trip name">
         ${tier?`<span class="tier" title="Body toll ${tripToll(t)} (flight hours plus time-zone shift)">${TIER[tier].label} · ${TIER[tier].min}+ days</span>`:''}
-        <button class="x" data-act="del" data-fid="${t.id}:del" aria-label="Remove trip">×</button></div>
-      <div class="opts"><span class="g">Continent <span class="fsw"><select class="fs" data-act="cont" data-fid="${t.id}:cont" aria-label="Continent for this trip"><option value=""${!t.cont?' selected':''}>Any</option>${CONTS.map(n=>`<option${n===t.cont?' selected':''}>${n}</option>`).join('')}</select></span></span>${t.cont?`<button class="btn sm" data-act="combo" data-fid="${t.id}:combo" title="Swap in the next-best mix of countries from ${esc(t.cont)}">Another combo</button>`:''}</div>
-      <div class="regs">${chips}<button class="btn sm" data-act="addreg" data-fid="${t.id}:addreg" aria-haspopup="listbox">+ Country</button></div>
-      <div class="opts"><span class="g">Length <span class="fsw"><select class="fs tn" data-act="min" data-fid="${t.id}:min" aria-label="Minimum days">${lenOpts(t.min,am)}</select></span>–<span class="fsw"><select class="fs tn" data-act="max" data-fid="${t.id}:max" aria-label="Maximum days">${lenOpts(t.max,ax)}</select></span>days</span>
-        <label class="ckl"><input type="checkbox" class="ck" data-act="lock" data-fid="${t.id}:lock"${lk?' checked':''}${!lk&&!c?' disabled':''}>Lock dates</label>
-        ${lk?`<span class="g">Starts <button class="datebtn" data-act="ls" data-fid="${t.id}:ls" aria-haspopup="dialog">${fmt(fromIso(lk.s))}</button></span><span class="g">Ends <button class="datebtn" data-act="le" data-fid="${t.id}:le" aria-haspopup="dialog">${fmt(fromIso(lk.e))}</button></span>`:''}</div>
+        ${lk?`<span class="lockb" title="Locked: rules and other trips won't move it">${LOCKI}Locked</span>`:''}<button class="x" data-act="del" data-fid="${t.id}:del" aria-label="Remove trip"${D}>×</button></div>
+      <div class="opts"><span class="g">Continent <span class="fsw"><select class="fs" data-act="cont" data-fid="${t.id}:cont" aria-label="Continent for this trip"${D}><option value=""${!t.cont?' selected':''}>Any</option>${CONTS.map(n=>`<option${n===t.cont?' selected':''}>${n}</option>`).join('')}</select></span></span>${t.cont?`<button class="btn sm" data-act="combo" data-fid="${t.id}:combo"${D} title="Swap in the next-best mix of countries from ${esc(t.cont)}">Another combo</button>`:''}</div>
+      <div class="regs">${chips}<button class="btn sm" data-act="addreg" data-fid="${t.id}:addreg" aria-haspopup="listbox"${D}>+ Country</button></div>
+      <div class="opts"><span class="g">Length <span class="fsw"><select class="fs tn" data-act="min" data-fid="${t.id}:min" aria-label="Minimum days"${D}>${lenOpts(t.min,am)}</select></span>–<span class="fsw"><select class="fs tn" data-act="max" data-fid="${t.id}:max" aria-label="Maximum days"${D}>${lenOpts(t.max,ax)}</select></span>days</span>
+        <button class="btn sm lockbtn" data-act="lock" data-fid="${t.id}:lock" aria-pressed="${lk?'true':'false'}"${!lk&&!c?' disabled':''} title="${lk?'Unlock so rules and other trips can move it again':'Freeze these dates, days and hours'}">${LOCKI}${lk?'Locked':'Lock trip'}</button></div>
       ${c&&c.cost>allotFTO()?`<div class="caution" role="note">Above the recommended FTO request: ${Math.round(c.cost)} h of ${allotFTO()} h</div>`:''}
       ${win}${t.regions.length?`<div class="srcs">${(()=>{const seen=new Map();t.regions.forEach(x=>{const k=DAYS[x.id][3];if(k&&!seen.has(k))seen.set(k,SRC[k])});const est=[...new Set(t.regions.filter(x=>!DAYS[x.id][3]).map(x=>RBY[x.id].name))];return [...seen.values()].map(([n,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(n)}</a>`).join(' · ')+(est.length?`${seen.size?' · ':''}<span>Estimated: ${esc(est.join(', '))}</span>`:'')})()}</div>`:''}</article>`;
   }).join('');
@@ -754,24 +774,32 @@ function renderRules(){
      <div class="sl"><input type="range" class="rng" min="0" max="100" step="5" value="${S.wRain}" data-act="wRain" data-fid="r:wR" aria-label="Weigh temperature against rain"><div class="ends"><span>Temperature</span><b id="wRv">${S.wRain}% rain</b><span>Rain &amp; typhoons</span></div></div>
      <div class="row"><span class="l">Weather history</span><span class="fsw"><select class="fs" data-act="climYears" data-fid="r:cy" aria-label="Years of weather history">${[1,3,5].map(n=>`<option value="${n}"${n===S.climYears?' selected':''}>Last ${n} year${n>1?'s':''}</option>`).join('')}</select></span></div>
      <div class="row"><span class="l clim">${esc(climStatus())}</span><button class="btn sm" data-act="climRefresh" data-fid="r:cref"${climState.busy?' disabled':''}>Refresh</button></div>
-     <div class="row"><span class="l">Ideal daytime high</span><span class="g" style="display:inline-flex;gap:6px;align-items:center"><span class="fsw"><select class="fs tn" data-act="tLo" data-fid="r:tLo" aria-label="Lowest ideal high">${deg.map(n=>`<option value="${n}"${n===S.tLo?' selected':''}>${n}°F</option>`).join('')}</select></span>–<span class="fsw"><select class="fs tn" data-act="tHi" data-fid="r:tHi" aria-label="Highest ideal high">${deg.map(n=>`<option value="${n}"${n===S.tHi?' selected':''}>${n}°F</option>`).join('')}</select></span></span></div></div>
+     <div class="row"><span class="l">Ideal daytime high</span><span class="g" style="display:inline-flex;gap:6px;align-items:center"><span class="fsw"><select class="fs tn" data-act="tLo" data-fid="r:tLo" aria-label="Lowest ideal high">${deg.map(n=>`<option value="${n}"${n===S.tLo?' selected':''}>${n}°F</option>`).join('')}</select></span>–<span class="fsw"><select class="fs tn" data-act="tHi" data-fid="r:tHi" aria-label="Highest ideal high">${deg.map(n=>`<option value="${n}"${n===S.tHi?' selected':''}>${n}°F</option>`).join('')}</select></span></span></div>
+     <p class="sdef"><b>Better weather</b> means daytime highs inside your ideal range and little rain. Each month scores 0–100: it drops 6 points for every °F outside the range, rain above about 60 mm a month pulls it down (300 mm or more scores 0), and typhoon or hurricane months lose 30 more. The top slider sets how much weather counts against getting more days off; the second sets temperature against rain.</p></div>
    <div class="rg"><div class="rh">Already visited</div>
      <div class="vis">${S.visited.map(v=>`<span class="chip">${esc(RBY[v].name===RBY[v].city?RBY[v].name:RBY[v].name+' · '+RBY[v].city)}<button data-act="visrm" data-v="${v}" data-fid="r:vis:${v}" aria-label="Remove ${esc(RBY[v].city)} from visited">×</button></span>`).join('')}<button class="btn sm" data-act="visadd" data-fid="r:visadd" aria-haspopup="listbox">+ Add</button></div></div>
    <div class="credit">Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></div>`;
 }
+let sugPage=0,LSG=null;
 function renderSugs(SG,P){
+  LSG=SG;if(sugPage>=SG.pages.length)sugPage=0;const list=SG.pages[sugPage]||[];
+  $('#sugPg').textContent=SG.pages.length>1?`${sugPage+1}/${SG.pages.length}`:'';$('#sugRefresh').disabled=SG.pages.length<2;
   const need=Math.max(0,S.perYear-S.trips.length);
   $('#sugbar').innerHTML=`<span><b>${Math.max(0,Math.round(SG.left))} h</b> left · <b>${S.trips.length}</b> of <b>${S.perYear}</b> trips planned</span>${need&&SG.list.length?`<button class="btn pri sm" data-act="fill" data-fid="s:fill">Fill the year</button>`:''}`;
-  $('#sugs').innerHTML=SG.list.length?SG.list.map(x=>{const c=x.c;const over=c.cost-Math.max(0,SG.left);const ess=x.t.regions.reduce((a,y)=>a+y.ess,0),ide=x.t.regions.reduce((a,y)=>a+y.ideal,0),big=c.cost>allotFTO();return `<article class="sug" data-countries="${esc(x.names.join('|'))}">
+  $('#sugs').innerHTML=list.length?list.map(x=>{const c=x.c;const over=c.cost-Math.max(0,SG.left);const ess=x.t.regions.reduce((a,y)=>a+y.ess,0),ide=x.t.regions.reduce((a,y)=>a+y.ideal,0),big=c.cost>allotFTO();return `<article class="sug" data-countries="${esc(x.names.join('|'))}">
     <div><div class="sn">${esc(x.names.join(', '))}</div><div class="sm">${esc([...new Set(x.g.map(C=>C.regs[0].cont))].join(' · '))}</div></div>
     <div class="toll" title="Flight hours plus time-zone shift"><span>Body toll</span><span class="tb"><i style="width:${x.toll/MAXTOLL*100}%"></i></span><b>${x.toll}</b></div>
     <div class="sd">${fmt(c.s)} → ${fmt(c.e)}</div>
     <div class="wm"><span class="m"><b>${c.L}</b> days</span><span class="m" title="Researched days on the ground">${ess===ide?ide:ess+'–'+ide} needed</span><span class="m"><b>${Math.round(c.cost)}</b> h</span><span class="m"><b>${Math.round(c.season)}</b> season</span><span class="m">${TIER[tripTier(x.t)].label}</span>${!x.fits?`<span class="m warn">+${Math.round(over)} h over</span>`:''}</div>
     ${big?`<div class="caution" style="margin-top:-4px">Above the recommended FTO request: ${Math.round(c.cost)} h of ${allotFTO()} h</div>`:''}
-    <div class="sact"><button class="btn" data-act="sadd" data-fid="s:add:${esc(x.names.join('|'))}">Add to plan</button>${x.names.map(n=>`<button class="btn ghost sm" data-act="svis" data-country="${esc(n)}" data-fid="s:vis:${esc(n)}" title="Mark ${esc(n)} as visited">${esc(n)} visited</button>`).join('')}</div></article>`}).join(''):`<div class="tile empty">No open windows left with the current rules.</div>`;
+    <div class="sact"><button class="btn" data-act="sadd" data-fid="s:add:${esc(x.names.join('|'))}">Add to plan</button></div></article>`}).join(''):`<div class="tile empty">No open windows left with the current rules.</div>`;
 }
 
+$('#sugRefresh').addEventListener('click',()=>{if(!LSG||LSG.pages.length<2)return;sugPage=(sugPage+1)%LSG.pages.length;renderSugs(LSG,LP)});
+
 /* ---------- actions ---------- */
+/* what a locked trip ignores: everything that would change its countries, days or dates */
+const FROZEN=new Set(['del','inc','dec','rmreg','addreg','cont','combo','min','max','ls','le']);
 const tripOf=el=>{const a=el.closest('[data-tid]');return a&&S.trips.find(t=>t.id===a.dataset.tid)};
 const tIdx=t=>S.trips.indexOf(t);
 function countryItems(exclude,cont){const out=[];for(const ct of [...new Set(REGIONS.map(r=>r.cont))]){const cs=COUNTRIES.filter(C=>C.regs[0].cont===ct&&!exclude.includes(C.name)&&(!cont||contOfC(C)===cont));if(!cs.length)continue;out.push({group:ct});cs.forEach(C=>{const e=C.regs.reduce((a,r)=>a+DAYS[r.id][0],0),i=C.regs.reduce((a,r)=>a+DAYS[r.id][1],0);out.push({v:C.name,label:C.name,sub:`${e===i?i:e+'–'+i} days`})})}return out}
@@ -780,8 +808,12 @@ function tripFromCountries(names){const regs=names.flatMap(n=>CBY[n].regs.filter
 document.addEventListener('click',e=>{
   const b=e.target.closest('[data-act]');if(!b||b.tagName==='SELECT'||b.tagName==='INPUT')return;
   const act=b.dataset.act,t=tripOf(b),i=t?tIdx(t):-1;
+  if(t&&t.lock&&FROZEN.has(act))return;
   if(act==='jump'&&t){const el=$('#trip-'+t.id);el&&el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})}
   else if(act==='color'&&t)openColor(b,t.color,t.name,(c,live)=>commit(s=>{s.trips[i].color=c}));
+  else if(act==='lock'&&t){const c=LP&&LP.res.get(t.id);if(!t.lock&&!c)return;
+    commit(s=>{s.trips[i].lock=t.lock?null:{s:iso(c.s),e:iso(c.e),per:c.per.slice(),cost:c.cost,freeFri:!!c.freeFri}});
+    notify(t.lock?`${shownName(t)} is locked. Rules and other trips won't move it.`:`${shownName(t)} is unlocked`)}
   else if(act==='del'&&t){commit(s=>{s.trips.splice(i,1);if(s.shade==='t:'+t.id)s.shade=''});notify(`Removed ${t.name}. Undo brings it back.`)}
   else if(act==='inc'||act==='dec'){const n=b.dataset.n;commit(s=>{const st=s.trips[i].regions.filter(x=>RBY[x.id].name===n);if(!st.length)return;
       /* + goes to the stop furthest below its researched length; − comes off the stop with the most days */
@@ -790,8 +822,6 @@ document.addEventListener('click',e=>{
       x.ideal=Math.max(1,Math.min(60,x.ideal+(act==='inc'?1:-1)));if(x.ess>x.ideal)x.ess=x.ideal;if(act==='inc'&&x.ess<DAYS[x.id][0])x.ess=Math.min(x.ideal,DAYS[x.id][0])})}
   else if(act==='rmreg'){const n=b.dataset.n;commit(s=>{const tt=s.trips[i];tt.regions=tt.regions.filter(x=>RBY[x.id].name!==n);if(tt.nameAuto)tt.name=tripName(tt)})}
   else if(act==='addreg'&&t)openList(b,countryItems(S.trips.flatMap(x=>countriesOf(x)),t.cont),null,v=>commit(s=>{const tt=s.trips[i];COUNTRIES.find(C=>C.name===v).regs.forEach(r=>tt.regions.push(stopFor(r.id)));if(tt.nameAuto||/^New trip/.test(tt.name)){tt.nameAuto=true;tt.name=tripName(tt)}}));
-  else if(act==='ls'||act==='le'){const lk=t.lock,s0=fromIso(lk.s),e0=fromIso(lk.e);
-    openCal(b,{value:act==='ls'?s0:e0,min:act==='ls'?0:s0,max:act==='ls'?Math.min(e0,DIY-1):LAST,rs:s0,re:e0,hint:act==='ls'?'Pick the day you leave.':'Pick the day you get home.',onPick:v=>commit(s=>{s.trips[i].lock[act==='ls'?'s':'e']=iso(v)})})}
   else if(act==='addtrip'){commit(s=>{const usedC=new Set(s.trips.map(x=>x.color));s.trips.push({id:uid(),name:'New trip',nameAuto:true,color:PAL.find(c=>!usedC.has(c))||PAL[0],regions:[],min:0,max:0,lock:null})});setTimeout(()=>{const last=$$('.trip').pop();const cs=last&&last.querySelector('select[data-act="cont"]');if(cs){cs.focus();openSelect(cs)}},30)}
   else if(act==='climRefresh')fetchClimate(true);
   else if(act==='combo'&&t){const others=S.trips.filter(x=>x.id!==t.id).flatMap(x=>countriesOf(x)).sort().join('|');const cc=comboCache[t.id];if(!cc||cc.cont!==t.cont||cc.others!==others){comboCache[t.id]={cont:t.cont,others,list:combosFor(t.id,t.cont),idx:-1}}const c2=comboCache[t.id];const cur=countriesOf(t).slice().sort().join('|');let n=c2.list.findIndex(x=>x.names.slice().sort().join('|')===cur);if(!applyCombo(i,n+1))notify(`No other mixes left in ${t.cont}`,true);else notify(`${c2.idx+1} of ${c2.list.length} mixes for ${t.cont}`)}
@@ -799,27 +829,26 @@ document.addEventListener('click',e=>{
   else if(act==='visrm'){const v=b.dataset.v;commit(s=>{s.visited=s.visited.filter(x=>x!==v)})}
   else if(act==='visadd')openList(b,regionItems(S.visited),null,v=>commit(s=>{s.visited.push(v)}));
   else if(act==='sadd'){const ns=b.closest('[data-countries]').dataset.countries.split('|');commit(s=>{s.trips.push(tripFromCountries(ns))});notify(`Added ${ns.join(', ')} to your plan`)}
-  else if(act==='svis'){const n=b.dataset.country;commit(s=>{REGIONS.filter(r=>r.name===n).forEach(r=>{if(!s.visited.includes(r.id))s.visited.push(r.id)})});notify(`Marked ${n} as visited`)}
   else if(act==='fill'){let n=0;commit(s=>{while(s.trips.length<s.perYear){build();const P=plan();const SG=suggest(P);const pick=SG.list.find(x=>x.fits)||SG.list[0];if(!pick)break;s.trips.push(tripFromCountries(pick.names));n++}});notify(n?`Added ${n} trip${n>1?'s':''}`:'No open windows left',!n)}
 });
 document.addEventListener('change',e=>{
   const el=e.target,act=el.dataset&&el.dataset.act;if(!act)return;
   if(el.id==='yearSel')return;
   const t=tripOf(el),i=t?tIdx(t):-1;
+  if(t&&t.lock&&FROZEN.has(act)){render();return}
   if(act==='cont'&&t){const v=el.value;if(!v){commit(s=>{s.trips[i].cont=''});return}
     comboCache[t.id]={cont:v,list:combosFor(t.id,v),idx:0};
     if(!applyCombo(i,0)){commit(s=>{s.trips[i].cont=v});notify(`No unvisited, unplanned countries left in ${v}`,true)}}
   else if(act==='name'&&t)commit(s=>{const v=el.value.trim();const tt=s.trips[i];if(!v||v===tripName(tt)){tt.nameAuto=true;tt.name=tripName(tt)}else{tt.nameAuto=false;tt.name=v}});
   else if(act==='min'&&t)commit(s=>{const v=+el.value;s.trips[i].min=v;if(lens(s.trips[i])[1]<v)s.trips[i].max=v});
   else if(act==='max'&&t)commit(s=>{const v=+el.value;s.trips[i].max=v;if(lens(s.trips[i])[0]>v)s.trips[i].min=v});
-  else if(act==='lock'&&t){const c=LP&&LP.res.get(t.id);commit(s=>{s.trips[i].lock=el.checked&&c?{s:iso(c.s),e:iso(c.e)}:null})}
   else if(act==='shade')commit(s=>{s.shade=el.value});
   else if(act==='spent')commit(s=>{s.spent=Math.max(0,Math.round((+el.value||0)*2)/2)});
   else if(act==='target')commit(s=>{s.target=Math.max(0,Math.round(+el.value||0))});
   else if(act==='perYear'){const n=+el.value;let gone=[],back=[],added=0;
     commit(s=>{s.perYear=n;s.parked=s.parked||[];
       /* fewer trips: the last-added ones are set aside; more trips: set-aside trips come back first, then the best suggestions */
-      if(s.trips.length>n){gone=s.trips.splice(n);s.parked=[...gone,...s.parked].slice(0,10);if(gone.some(t=>s.shade==='t:'+t.id))s.shade=''}
+      if(s.trips.length>n){for(let k=s.trips.length-1;k>=0&&s.trips.length>n;k--)if(!s.trips[k].lock)gone.unshift(...s.trips.splice(k,1));s.parked=[...gone,...s.parked].slice(0,10);if(gone.some(t=>s.shade==='t:'+t.id))s.shade=''}
       while(s.trips.length<n&&s.parked.length){const t=s.parked.shift();const busy=new Set(s.trips.flatMap(x=>countriesOf(x)));if(countriesOf(t).some(c=>busy.has(c)))continue;s.trips.push(t);back.push(t)}
       while(s.trips.length<n){build();const P=plan();const SG=suggest(P);const pick=SG.list.find(x=>x.fits)||SG.list[0];if(!pick)break;s.trips.push(tripFromCountries(pick.names));added++}});
     if(gone.length)notify(`Set aside ${gone.map(shownName).join('; ')}. Raising the number brings ${gone.length>1?'them':'it'} back.`);
