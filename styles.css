@@ -189,6 +189,8 @@ h2 .hs{color:var(--faint)}
 .trip.locked{--tcard:color-mix(in srgb,var(--tc) 10%,var(--panel));background:var(--tcard);box-shadow:inset 0 0 0 2px var(--tc)}
 .lockb{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 10px;border-radius:980px;background:var(--tc);color:var(--lkink,#000);white-space:nowrap}
 .lockbtn{display:inline-flex;align-items:center;gap:6px}
+.dash{color:var(--faint);margin:0 2px}
+.dn{font-size:13px;color:var(--muted);margin-left:4px}
 .lockbtn[aria-pressed="true"]{background:var(--fg);color:var(--on-fg)}
 @media (max-width:560px){.brow{grid-template-columns:1fr;gap:4px}}
 .empty{font-size:14px;color:var(--muted)}

@@ -282,7 +282,8 @@ const tripTier=t=>t.regions.reduce((a,x)=>TRANK[RBY[x.id].tier]>TRANK[a]?RBY[x.i
 const tripToll=t=>t.regions.length?Math.max(...t.regions.map(x=>RBY[x.id].toll)):0;
 /* Auto length = researched days on the ground + travel days, never shorter than the distance tier's minimum. */
 const autoLens=t=>{const tr=TIER[tripTier(t)];const e=t.regions.reduce((a,x)=>a+x.ess,0),i=t.regions.reduce((a,x)=>a+x.ideal,0);const mn=Math.max(tr.min,e+tr.travel);return [mn,Math.min(45,Math.max(mn,i+tr.travel))]};
-const lens=t=>{const [am,ax]=autoLens(t);const mn=t.min||am;return [mn,Math.max(mn,t.max||ax)]};
+/* trip length is automatic; pick dates on the trip card to set your own */
+const lens=t=>autoLens(t);
 /* Split the days on the ground: every stop gets its essentials first, extra days go toward each stop's full length. */
 function alloc(regs,G){
   const E=regs.reduce((a,x)=>a+x.ess,0),I=regs.reduce((a,x)=>a+x.ideal,0),out=regs.map(x=>x.ess);
@@ -327,6 +328,7 @@ function lockedWin(t,detail){
 const avoidSig=t=>t.regions.map(x=>x.id+':'+x.ess+':'+x.ideal).join()+'|'+(t.min||0)+'|'+(t.max||0);
 function cands(t){
   if(t.lock){const c=lockedWin(t);return c?[c]:[]}
+  if(t.fixed){const s=fromIso(t.fixed.s),e=fromIso(t.fixed.e);return (s>=0&&e>=s&&e<=LAST)?[evalWin(t,s,e-s+1)]:[]}
   const all=candsAll(t);if(!t.avoid||!t.avoid.length||t.avoidSig!==avoidSig(t))return all;
   const av=t.avoid.map(([a,b])=>[fromIso(a),fromIso(b)]);
   const f=all.filter(c=>!av.some(([a,b])=>c.s<=b&&c.e>=a));return f.length?f:all;
@@ -344,17 +346,18 @@ function candsAll(t){
 const clear=(c,sel)=>{const g=S.gap||0;for(const o of sel){if(!o)continue;if(!(c.s>o.c.e+g||c.e<o.c.s-g))return false}return true};
 function plan(){
   const trips=S.trips.filter(t=>t.regions.length);
-  const order=[...trips.filter(t=>t.lock),...trips.filter(t=>!t.lock)];
+  /* locked trips first, then trips with dates you picked, then the rest fit around them */
+  const pin=t=>t.lock?0:t.fixed?1:2,order=[...trips].sort((a,b)=>pin(a)-pin(b));
   const score=x=>x.v-MU*Math.max(0,x.h+S.spent-S.target)/8;
   let beam=[{sel:[],last:-1e9,h:0,v:0}];
   for(const t of order){
     const cs=cands(t),nx=[];
     for(const st of beam){
       for(const c of cs){
-        if(!t.lock&&!clear(c,st.sel))continue;
+        if(!t.lock&&!t.fixed&&!clear(c,st.sel))continue;
         nx.push({sel:[...st.sel,{t,c}],last:Math.max(st.last,c.e),h:st.h+c.cost,v:st.v+c.val});
       }
-      if(!t.lock||!cs.length)nx.push({sel:[...st.sel,null],last:st.last,h:st.h,v:st.v-60});
+      if(!(t.lock||t.fixed)||!cs.length)nx.push({sel:[...st.sel,null],last:st.last,h:st.h,v:st.v-60});
     }
     nx.sort((a,b)=>score(b)-score(a));beam=nx.slice(0,600);
   }
@@ -739,7 +742,7 @@ function renderTrips(P){
       const est=st.some(x=>!DAYS[x.id][3]),cov=st.map(x=>DAYS[x.id][2]).join(' · ');
       return `<span class="rchip" style="--pc:${sc!=null?scol(sc):'var(--faint)'}" title="${esc(cov)} · ${ess===ide?ide:ess+'–'+ide} days needed${est?' (estimate)':''}${sc!=null?' · season '+sc:''}"><i class="dot"></i>${esc(n)}<span class="stp"><button data-act="dec" data-n="${esc(n)}" data-fid="${t.id}:dec:${esc(n)}"${t.lock?' disabled':''} aria-label="Fewer days in ${esc(n)}">−</button><b title="${got!=null?got+' days planned, '+(ess===ide?ide:ess+'–'+ide)+' needed':''}">${got!=null&&got<ide?got+'/':''}${got!=null&&got>ide?got:ide}d</b><button data-act="inc" data-n="${esc(n)}" data-fid="${t.id}:inc:${esc(n)}"${t.lock?' disabled':''} aria-label="More days in ${esc(n)}">+</button></span><button class="cx" data-act="rmreg" data-n="${esc(n)}" data-fid="${t.id}:rm:${esc(n)}"${t.lock?' disabled':''} aria-label="Remove ${esc(n)}">×</button></span>`}).join('');
     const [am,ax]=t.regions.length?autoLens(t):[0,0];
-    const lenOpts=(v,auto)=>`<option value="0"${!v?' selected':''}>Auto${auto?' ('+auto+')':''}</option>`+Array.from({length:44},(_,k)=>k+2).map(n=>`<option value="${n}"${n===v?' selected':''}>${n}</option>`).join('');
+    const lenOpts_unused=(v,auto)=>`<option value="0"${!v?' selected':''}>Auto${auto?' ('+auto+')':''}</option>`+Array.from({length:44},(_,k)=>k+2).map(n=>`<option value="${n}"${n===v?' selected':''}>${n}</option>`).join('');
     let win='';
     if(!t.regions.length)win=`<div class="empty">Add a country to place this trip.</div>`;
     else if(!c)win=`<div class="empty">No window fits with the current rules. Less space between trips, a lower minimum length or fewer countries gives it more room.</div>`;
@@ -768,7 +771,8 @@ function renderTrips(P){
         ${lk?`<span class="lockb" title="Locked: rules and other trips won't move it">${LOCKI}Locked</span>`:''}<button class="x" data-act="del" data-fid="${t.id}:del" aria-label="Remove trip"${D}>×</button></div>
       <div class="opts"><span class="g">Continent <span class="fsw"><select class="fs" data-act="cont" data-fid="${t.id}:cont" aria-label="Continent for this trip"${D}><option value=""${!t.cont?' selected':''}>Any</option>${CONTS.map(n=>`<option${n===t.cont?' selected':''}>${n}</option>`).join('')}</select></span></span>${t.cont?`<button class="btn sm" data-act="combo" data-fid="${t.id}:combo"${D} title="Swap in the next-best mix of countries from ${esc(t.cont)}">Another combo</button>`:''}</div>
       <div class="regs">${chips}<button class="btn sm" data-act="addreg" data-fid="${t.id}:addreg" aria-haspopup="listbox"${D}>+ Country</button></div>
-      <div class="opts"><span class="g">Length <span class="fsw"><select class="fs tn" data-act="min" data-fid="${t.id}:min" aria-label="Minimum days"${D}>${lenOpts(t.min,am)}</select></span>–<span class="fsw"><select class="fs tn" data-act="max" data-fid="${t.id}:max" aria-label="Maximum days"${D}>${lenOpts(t.max,ax)}</select></span>days</span>
+      <div class="opts"><span class="g">Dates <button class="datebtn" data-act="ds" data-fid="${t.id}:ds" aria-haspopup="dialog"${D}${!t.regions.length?' disabled':''} title="${t.fixed?'Start date you picked':'Start date the planner picked'}">${c?fmt(c.s):'Start'}</button><span class="dash">–</span><button class="datebtn" data-act="de" data-fid="${t.id}:de" aria-haspopup="dialog"${D}${!t.regions.length?' disabled':''} title="${t.fixed?'End date you picked':'End date the planner picked'}">${c?fmt(c.e):'End'}</button>${c?`<span class="dn tn">(${c.L} days)</span>`:''}</span>
+        ${t.fixed&&!lk?`<button class="btn sm ghost" data-act="dauto" data-fid="${t.id}:dauto" title="Let the planner pick the dates again">Auto dates</button>`:''}
         <button class="btn sm" data-act="redate" data-fid="${t.id}:redate"${!c||lk?' disabled':''} title="Show the next-best dates for this trip">Other dates</button>
         <button class="btn sm lockbtn" data-act="lock" data-fid="${t.id}:lock" aria-pressed="${lk?'true':'false'}"${!lk&&!c?' disabled':''} title="${lk?'Unlock so rules and other trips can move it again':'Freeze these dates, days and hours'}">${LOCKI}${lk?'Locked':'Lock trip'}</button></div>
       ${c&&c.cost>allotFTO()?`<div class="caution" role="note">Above the recommended PTO/FTO request: ${Math.round(c.cost)} h of ${allotFTO()} h</div>`:''}
@@ -820,7 +824,7 @@ $('#sugCont').addEventListener('change',e=>{sugCont=e.target.value;sugShown.clea
 
 /* ---------- actions ---------- */
 /* what a locked trip ignores: everything that would change its countries, days or dates */
-const FROZEN=new Set(['redate','del','inc','dec','rmreg','addreg','cont','combo','min','max','ls','le']);
+const FROZEN=new Set(['ds','de','dauto','redate','del','inc','dec','rmreg','addreg','cont','combo','min','max','ls','le']);
 const tripOf=el=>{const a=el.closest('[data-tid]');return a&&S.trips.find(t=>t.id===a.dataset.tid)};
 const tIdx=t=>S.trips.indexOf(t);
 function countryItems(exclude,cont){const out=[];for(const ct of [...new Set(REGIONS.map(r=>r.cont))]){const cs=COUNTRIES.filter(C=>C.regs[0].cont===ct&&!exclude.includes(C.name)&&(!cont||contOfC(C)===cont));if(!cs.length)continue;out.push({group:ct});cs.forEach(C=>{const e=C.regs.reduce((a,r)=>a+DAYS[r.id][0],0),i=C.regs.reduce((a,r)=>a+DAYS[r.id][1],0);out.push({v:C.name,label:C.name,sub:`${e===i?i:e+'–'+i} days`})})}return out}
@@ -833,9 +837,14 @@ document.addEventListener('click',e=>{
   if(act==='jump'&&t){const el=$('#trip-'+t.id);el&&el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})}
   else if(act==='color'&&t)openColor(b,t.color,t.name,(c,live)=>commit(s=>{s.trips[i].color=c}));
   else if(act==='redate'&&t){const c=LP&&LP.res.get(t.id);if(!c)return;let wrap=false;
-    commit(s=>{const tt=s.trips[i],sig=avoidSig(tt);const prev=tt.avoidSig===sig&&tt.avoid?tt.avoid:[];tt.avoid=[...prev,[iso(c.s),iso(c.e)]];tt.avoidSig=sig;
+    commit(s=>{const tt=s.trips[i];delete tt.fixed;const sig=avoidSig(tt);const prev=tt.avoidSig===sig&&tt.avoid?tt.avoid:[];tt.avoid=[...prev,[iso(c.s),iso(c.e)]];tt.avoidSig=sig;
       const all=candsAll(tt),av=tt.avoid.map(([a,b])=>[fromIso(a),fromIso(b)]);if(!all.some(x=>!av.some(([a,b])=>x.s<=b&&x.e>=a))){tt.avoid=[];wrap=true}});
     notify(wrap?`No other dates left for ${shownName(t)}, back to the best ones`:`Showing the next-best dates for ${shownName(t)}`)}
+  else if((act==='ds'||act==='de')&&t){const c=LP&&LP.res.get(t.id);const s0=c?c.s:Math.max(START,0),e0=c?c.e:s0+lens(t)[0]-1;
+    openCal(b,{value:act==='ds'?s0:e0,min:act==='ds'?START:s0,max:act==='ds'?DIY-1:Math.min(LAST,s0+59),rs:s0,re:e0,
+      hint:act==='ds'?'Pick the day you leave. The trip keeps its length.':'Pick the day you get home.',
+      onPick:v=>commit(s=>{const tt=s.trips[i];let a=s0,z=e0;if(act==='ds'){z=Math.min(LAST,v+(e0-s0));a=v}else z=Math.max(v,s0);tt.fixed={s:iso(a),e:iso(z)}})})}
+  else if(act==='dauto'&&t){commit(s=>{delete s.trips[i].fixed});notify(`The planner picks dates for ${shownName(t)} again`)}
   else if(act==='lock'&&t){const c=LP&&LP.res.get(t.id);if(!t.lock&&!c)return;
     commit(s=>{s.trips[i].lock=t.lock?null:{s:iso(c.s),e:iso(c.e),per:c.per.slice(),cost:c.cost,freeFri:!!c.freeFri}});
     notify(t.lock?`${shownName(t)} is locked. Rules and other trips won't move it.`:`${shownName(t)} is unlocked`)}
