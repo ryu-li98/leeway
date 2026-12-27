@@ -738,7 +738,8 @@ function renderTrips(P){
         <div class="segw"><div class="segs">${segH}</div>${marks}</div>
         <div class="mstrip" aria-label="Season score by month">${mon.map((v,m)=>`<div class="${ms.has(m)?'on':''}" style="--s:${scol(v)};--ink:#000" title="${MONL[m]}: ${Math.round(v)}">${MON[m][0]}</div>`).join('')}</div>
         <div class="bests" aria-label="Best months for each country">${countriesOf(t).map(n=>{const st=t.regions.filter(x=>RBY[x.id].name===n),w=st.reduce((a,x)=>a+x.ideal,0)||1,arr=Array.from({length:12},(_,m)=>st.reduce((a,x)=>a+mScore(RBY[x.id],m)*x.ideal/w,0));const b=bestMonths(arr);
-          return `<div class="brow"><div class="bn"><b>${esc(n)}</b><span>Best ${esc(b.label)}</span></div><div class="mstrip mini">${arr.map((v,m)=>`<div class="${ms.has(m)?'on':''}${b.set.has(m)?' best':''}" style="--s:${scol(v)};--ink:#000" title="${esc(n)} in ${MONL[m]}: ${Math.round(v)}${b.set.has(m)?' · best':''}">${MON[m][0]}</div>`).join('')}</div></div>`}).join('')}</div></div>`;
+          return `<div class="brow"><div class="bn"><b>${esc(n)}</b><span>Best ${esc(b.label)}</span></div><div class="mstrip mini">${arr.map((v,m)=>`<div class="${ms.has(m)?'on':''}${b.set.has(m)?' best':''}" style="--s:${scol(v)};--ink:#000" title="${esc(n)} in ${MONL[m]}: ${Math.round(v)}${b.set.has(m)?' · best':''}">${MON[m][0]}</div>`).join('')}</div></div>`}).join('')}</div>
+        <div class="mkey"><i aria-hidden="true"></i><span><b>Green</b> ideal temps and dry · <b>Yellow</b> a bit too warm, cool or wet · <b>Red</b> too hot or cold, very rainy, or storm season</span></div></div>`;
     }
     const lk=t.lock;
     const D=lk?' disabled':'';

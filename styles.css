@@ -176,6 +176,9 @@ h2 .hs{color:var(--faint)}
 .mstrip div{height:22px;border-radius:5px;background:var(--s);font-size:10.5px;display:flex;align-items:center;justify-content:center;color:var(--ink);font-weight:600}
 .mstrip div.on{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--fg)}
 .bests{display:grid;gap:8px;margin-top:2px}
+.mkey{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.45;color:var(--muted);margin-top:2px}
+.mkey i{flex:none;width:44px;height:8px;border-radius:4px;margin-top:5px;background:linear-gradient(90deg,hsl(0 72% 50%),hsl(54 72% 50%),hsl(125 72% 44%))}
+.mkey b{font-weight:600;color:var(--fg)}
 .brow{display:grid;grid-template-columns:minmax(110px,150px) 1fr;gap:12px;align-items:center}
 .bn{display:grid;line-height:1.25;min-width:0}
 .bn b{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
